@@ -1,133 +1,180 @@
 import { create } from "zustand";
-import { chatService, type SendMessageInput } from "../services/chat";
-import type { ContextFileRef, TokenUsage } from "../types/agents";
-import type { ChatMessage, MessageStatus } from "../types/chat";
+import { ApiError, api, streamRun } from "../lib/api";
+import type { AgentTrace, ChatMessage, Mode, RunEvent, RunResult } from "../lib/types";
+import { usePrefs } from "./prefs";
+import { useSessions } from "./sessions";
+
+export interface LastRun {
+  code: string;
+  result: RunResult | null;
+  running: boolean;
+  error?: string;
+}
 
 interface ChatState {
   sessionId: string | null;
+  title: string;
   messages: ChatMessage[];
-  isStreaming: boolean;
-  streamingMessageId: string | null;
-  send: (input: SendMessageInput) => Promise<void>;
+  loading: boolean;
+  streaming: boolean;
+  error: string | null;
+  lastRun: LastRun | null;
+  open: (id: string) => Promise<void>;
+  reset: () => void;
+  send: (content: string, mode?: Mode) => Promise<string | null>;
   stop: () => void;
-  clear: () => void;
-  setSessionId: (id: string) => void;
-  appendDelta: (messageId: string, text: string) => void;
-  setMessageStatus: (id: string, status: MessageStatus) => void;
-  setMessageFiles: (id: string, files: ContextFileRef[]) => void;
-  setMessageTokens: (id: string, tokens: TokenUsage | undefined) => void;
-  applySuggestion: (messageId: string, file: ContextFileRef) => void;
+  runCode: (language: string, code: string) => Promise<RunResult | null>;
 }
 
-let localCounter = 0;
-let activeUnsubscribe: (() => void) | undefined;
+let controller: AbortController | null = null;
 
-function createLocalId(prefix: string): string {
-  localCounter += 1;
-  return `${prefix}_${Date.now()}_${localCounter}`;
-}
+const idleAgents = (): AgentTrace[] =>
+  (["context", "solver", "reviewer"] as const).map((agent) => ({ agent, status: "idle", detail: null, duration_ms: null }));
 
-export const useChatStore = create<ChatState>()((set, get) => ({
+export const useChat = create<ChatState>()((set, get) => ({
   sessionId: null,
+  title: "New chat",
   messages: [],
-  isStreaming: false,
-  streamingMessageId: null,
+  loading: false,
+  streaming: false,
+  error: null,
+  lastRun: null,
 
-  send: async (input) => {
-    const content = input.content.trim();
-    if (!content || get().isStreaming) return;
-
-    const userMessage = createLocalMessage("user", content);
-    const assistantMessage = createLocalMessage("assistant", "");
-    assistantMessage.status = "streaming";
-
-    set((state) => ({
-      sessionId: input.sessionId ?? state.sessionId,
-      isStreaming: true,
-      streamingMessageId: assistantMessage.id,
-      messages: [...state.messages, userMessage, assistantMessage],
-    }));
-
-    let sessionId = get().sessionId;
+  open: async (id) => {
+    if (get().sessionId === id && get().messages.length) return;
+    if (get().streaming && get().sessionId === id) return;
+    set({ sessionId: id, loading: true, error: null, messages: [] });
     try {
-      const run = await chatService.send({ ...input, sessionId });
-      sessionId = run.sessionId;
-      set({ sessionId });
-
-      let unsubscribe: (() => void) | undefined;
-      unsubscribe = chatService.subscribe(
-        sessionId,
-        (event) => {
-          if (event.type === "solver.delta") {
-            get().appendDelta(assistantMessage.id, event.text);
-          }
-          if (event.type === "solver.status") {
-            if (event.status === "failed") get().setMessageStatus(assistantMessage.id, "error");
-          }
-          if (event.type === "solver.code") {
-            get().setMessageFiles(assistantMessage.id, [
-              {
-                path: event.path,
-                language: event.language,
-                content: event.content,
-                score: undefined,
-                preview: undefined,
-              },
-            ]);
-          }
-          if (event.type === "context.tokens") {
-            get().setMessageTokens(assistantMessage.id, event.tokens);
-          }
-        },
-        (status) => {
-          if (status === "completed") {
-            set({ isStreaming: false, streamingMessageId: null });
-          }
-          if (status === "failed") {
-            get().setMessageStatus(assistantMessage.id, "error");
-          }
-        },
-      );
-      activeUnsubscribe = unsubscribe;
+      const session = await api.session(id);
+      if (get().sessionId !== id) return;
+      set({ title: session.title, messages: session.messages, loading: false });
     } catch (error) {
-      get().setMessageStatus(assistantMessage.id, "error");
-      throw error;
+      set({ loading: false, error: (error as Error).message });
     }
   },
 
-  stop: () => {
-    set({ isStreaming: false, streamingMessageId: null });
-    activeUnsubscribe?.();
-    activeUnsubscribe = undefined;
+  reset: () => {
+    if (get().streaming) get().stop();
+    set({ sessionId: null, title: "New chat", messages: [], error: null, loading: false });
   },
-  clear: () => set({ messages: [], streamingMessageId: null, isStreaming: false }),
-  setSessionId: (id) => set({ sessionId: id }),
-  appendDelta: (messageId, text) =>
-    set((state) => ({
-      messages: state.messages.map((m) => (m.id === messageId ? { ...m, content: m.content + text, status: "streaming" } : m)),
-    })),
-  setMessageStatus: (id, status) =>
-    set((state) => ({ messages: state.messages.map((m) => (m.id === id ? { ...m, status } : m)) })),
-  setMessageFiles: (id, files) =>
-    set((state) => ({ messages: state.messages.map((m) => (m.id === id ? { ...m, files } : m)) })),
-  setMessageTokens: (id, tokens) =>
-    set((state) => ({ messages: state.messages.map((m) => (m.id === id ? { ...m, token_usage: tokens } : m)) })),
-  applySuggestion: (messageId, file) =>
-    set((state) => ({
-      messages: state.messages.map((m) => {
-        if (m.id !== messageId) return m;
-        const files = m.files?.map((f) => (f.path === file.path ? { ...f, status: "applied" as const } : f)) ?? [file];
-        return { ...m, files };
-      }),
-    })),
-}));
 
-function createLocalMessage(role: "user" | "assistant", content: string): ChatMessage {
-  return {
-    id: createLocalId(role === "user" ? "u" : "a"),
-    role,
-    content,
-    created_at: Date.now(),
-    status: "completed",
-  };
-}
+  send: async (raw, modeOverride) => {
+    const content = raw.trim();
+    if (!content || get().streaming) return null;
+    const prefs = usePrefs.getState();
+    const mode = modeOverride ?? prefs.mode;
+    set({ error: null });
+
+    let sessionId = get().sessionId;
+    if (!sessionId) {
+      try {
+        const created = await api.createSession(mode);
+        sessionId = created.id;
+        useSessions.getState().upsert(created);
+        set({ sessionId, title: created.title });
+      } catch (error) {
+        set({ error: (error as Error).message });
+        return null;
+      }
+    }
+
+    const now = Date.now() / 1000;
+    const userId = `local-u-${now}`;
+    const assistantId = `local-a-${now}`;
+    set((s) => ({
+      streaming: true,
+      messages: [
+        ...s.messages,
+        { id: userId, role: "user", content, created_at: now, status: "completed", mode },
+        {
+          id: assistantId,
+          role: "assistant",
+          content: "",
+          created_at: now,
+          status: "streaming",
+          mode,
+          provider: prefs.provider,
+          model: prefs.model,
+          agents: idleAgents(),
+          context: [],
+          review: null,
+        },
+      ],
+    }));
+
+    let currentAssistantId = assistantId;
+    const patchAssistant = (patch: (m: ChatMessage) => Partial<ChatMessage>) =>
+      set((s) => ({ messages: s.messages.map((m) => (m.id === currentAssistantId ? { ...m, ...patch(m) } : m)) }));
+
+    const onEvent = (event: RunEvent) => {
+      switch (event.type) {
+        case "run.accepted":
+          set((s) => ({
+            title: event.session_title,
+            messages: s.messages.map((m) => (m.id === userId ? event.user_message : m.id === assistantId ? { ...m, id: event.assistant_message_id } : m)),
+          }));
+          currentAssistantId = event.assistant_message_id;
+          useSessions.getState().upsert({ id: event.session_id, title: event.session_title, mode, preview: content.slice(0, 140) });
+          break;
+        case "run.started":
+          patchAssistant(() => ({ provider: event.provider, model: event.model }));
+          break;
+        case "agent.status":
+          patchAssistant((m) => ({ agents: (m.agents ?? idleAgents()).map((a) => (a.agent === event.agent.agent ? event.agent : a)) }));
+          break;
+        case "context.files":
+          patchAssistant(() => ({ context: event.files }));
+          break;
+        case "solver.delta":
+          patchAssistant((m) => ({ content: m.content + event.text }));
+          break;
+        case "reviewer.report":
+          patchAssistant(() => ({ review: event.review }));
+          break;
+        case "run.usage":
+          patchAssistant(() => ({ usage: event.usage, duration_ms: event.duration_ms }));
+          break;
+        case "run.completed":
+          patchAssistant(() => ({ ...event.message }));
+          break;
+        case "run.failed":
+          patchAssistant(() => ({ ...event.message, status: "error", error: event.error.message }));
+          break;
+      }
+    };
+
+    controller = new AbortController();
+    try {
+      await streamRun(
+        { sessionId, content, mode, provider: prefs.provider, model: prefs.model, review: prefs.review, useContext: prefs.useContext },
+        onEvent,
+        controller.signal,
+      );
+    } catch (error) {
+      const message = error instanceof ApiError ? error.message : "The run failed unexpectedly.";
+      patchAssistant(() => ({ status: "error", error: message }));
+    } finally {
+      patchAssistant((m) => (m.status === "streaming" ? { status: controller?.signal.aborted ? "stopped" : "completed" } : {}));
+      controller = null;
+      set({ streaming: false });
+      void useSessions.getState().refresh();
+    }
+    return sessionId;
+  },
+
+  stop: () => {
+    controller?.abort();
+  },
+
+  runCode: async (language, code) => {
+    set({ lastRun: { code, result: null, running: true } });
+    try {
+      const result = await api.run(language, code);
+      set({ lastRun: { code, result, running: false } });
+      return result;
+    } catch (error) {
+      set({ lastRun: { code, result: null, running: false, error: (error as Error).message } });
+      return null;
+    }
+  },
+}));

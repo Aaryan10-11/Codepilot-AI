@@ -123,8 +123,8 @@ async def test_probe_implementations_delegate_to_infrastructure() -> None:
 
     assert postgres_probe.name == "postgres"
     assert qdrant_probe.name == "qdrant"
-    assert postgres_probe.required is True
-    assert qdrant_probe.required is True
+    assert postgres_probe.required is False
+    assert qdrant_probe.required is False
     assert database.ping_count == 1
     assert qdrant.ping_count == 1
 

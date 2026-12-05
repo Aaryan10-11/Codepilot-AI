@@ -23,7 +23,12 @@ _ENV_FALLBACKS: dict[ProviderId, tuple[str, ...]] = {
     ProviderId.ANTHROPIC: ("ANTHROPIC_API_KEY",),
     ProviderId.GOOGLE: ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
     ProviderId.DEEPSEEK: ("DEEPSEEK_API_KEY",),
+    ProviderId.OLLAMA: ("OLLAMA_API_KEY",),
 }
+
+# Local runtimes accept any bearer token; they are always "configured" and
+# report reachability through their own status endpoint instead.
+_KEYLESS: frozenset[ProviderId] = frozenset({ProviderId.OLLAMA})
 
 
 def resolve_api_key(
@@ -56,4 +61,6 @@ def resolve_api_key(
                 variable=variable,
             )
             return SecretStr(value)
+    if provider_id in _KEYLESS:
+        return SecretStr("ollama")
     return None

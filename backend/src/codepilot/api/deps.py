@@ -39,3 +39,13 @@ def get_llm_registry(
 
 HealthServiceDep = Annotated[HealthService, Depends(get_health_service)]
 LLMRegistryDep = Annotated[ProviderRegistry, Depends(get_llm_registry)]
+
+
+def get_app_container(
+    container: Annotated[AppContainer, Depends(get_container)],
+) -> AppContainer:
+    """Expose the whole container to routers that orchestrate several services."""
+    return container
+
+
+ContainerDep = Annotated[AppContainer, Depends(get_app_container)]

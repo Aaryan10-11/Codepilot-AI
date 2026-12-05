@@ -1,40 +1,28 @@
-import { useEffect } from "react";
 import { Route, Routes } from "react-router-dom";
-import { AppShell } from "./components/layout/app-shell";
-import { ChatWorkspacePage } from "./pages/workspace";
-import { DSAPage } from "./pages/dsa";
-import { SettingsPage } from "./pages/settings";
-import { NotFoundPage } from "./pages/not-found";
-import { AgentStudioPage } from "./pages/agents";
+import { AppShell } from "./components/shell/app-shell";
+import { AgentsPage } from "./pages/agents";
+import { ChatPage } from "./pages/chat";
 import { CodebasePage } from "./pages/codebase";
-import { useUIStore } from "./stores/ui";
-
-function ThemeSync() {
-  const theme = useUIStore((state) => state.theme);
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.style.colorScheme = theme;
-  }, [theme]);
-
-  return null;
-}
+import { HistoryPage } from "./pages/history";
+import { NotFoundPage } from "./pages/not-found";
+import { PlaygroundPage } from "./pages/playground";
+import { ProblemsPage } from "./pages/problems";
+import { SettingsPage } from "./pages/settings";
 
 export default function App() {
   return (
-    <>
-      <ThemeSync />
-      <Routes>
-        <Route element={<AppShell />}>
-          <Route index element={<ChatWorkspacePage />} />
-          <Route path="workspace/:sessionId" element={<ChatWorkspacePage />} />
-          <Route path="dsa" element={<DSAPage />} />
-          <Route path="agents" element={<AgentStudioPage />} />
-          <Route path="codebase" element={<CodebasePage />} />
-          <Route path="settings" element={<SettingsPage />} />
-          <Route path="*" element={<NotFoundPage />} />
-        </Route>
-      </Routes>
-    </>
+    <Routes>
+      <Route element={<AppShell />}>
+        <Route index element={<ChatPage />} />
+        <Route path="chat/:id" element={<ChatPage />} />
+        <Route path="agents" element={<AgentsPage />} />
+        <Route path="codebase" element={<CodebasePage />} />
+        <Route path="problems" element={<ProblemsPage />} />
+        <Route path="playground" element={<PlaygroundPage />} />
+        <Route path="history" element={<HistoryPage />} />
+        <Route path="settings" element={<SettingsPage />} />
+        <Route path="*" element={<NotFoundPage />} />
+      </Route>
+    </Routes>
   );
 }

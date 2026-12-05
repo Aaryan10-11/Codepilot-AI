@@ -1,191 +1,205 @@
-import { useEffect, useState } from "react";
-import { CheckCircle2, RefreshCw, XCircle } from "lucide-react";
-import { Button } from "../components/ui/button";
-import { Card, CardHeader, CardTitle } from "../components/ui/card";
-import { Input } from "../components/ui/inputs";
-import { Switch } from "../components/ui/switch";
-import { useSettingsStore } from "../stores/settings";
-import { useUIStore } from "../stores/ui";
-import { providersService } from "../services/api";
+import { useState } from "react";
+import { Cpu, Loader2, RefreshCw } from "lucide-react";
+import { Topbar } from "../components/shell/topbar";
+import { ModelPicker } from "../components/ui/model-picker";
+import { Badge, Button, Toggle } from "../components/ui/primitives";
+import { api, ApiError } from "../lib/api";
+import { cn, formatBytes, formatMs, MODES, PROVIDER_LABELS } from "../lib/utils";
+import { usePrefs } from "../stores/prefs";
+import { shortModel, useSystem } from "../stores/system";
 
-const MODEL_CATALOG: Record<string, string[]> = {
-  openai: ["gpt-4o", "gpt-4o-mini", "o3"],
-  anthropic: ["claude-sonnet-4-5", "claude-opus-4-1", "claude-haiku-4-5"],
-  gemini: ["gemini-2.5-pro", "gemini-2.5-flash"],
-  deepseek: ["deepseek-chat", "deepseek-reasoner"],
+const ENV_KEYS: Record<string, string> = {
+  openai: "OPENAI_API_KEY",
+  anthropic: "ANTHROPIC_API_KEY",
+  google: "GEMINI_API_KEY",
+  deepseek: "DEEPSEEK_API_KEY",
+  ollama: "CODEPILOT_LLM__OLLAMA__BASE_URL",
 };
 
-interface ProviderStatus {
-  id: string;
-  configured: boolean;
-  default_model: string;
-}
-
 export function SettingsPage() {
-  const settings = useSettingsStore();
-  const { theme, toggleTheme } = useUIStore();
-  const [providers, setProviders] = useState<ProviderStatus[]>([]);
+  const { providers, ollama, health, execution, load, online } = useSystem();
+  const prefs = usePrefs();
   const [verifying, setVerifying] = useState<string | null>(null);
-  const [verification, setVerification] = useState<Record<string, { ok: boolean; latency_ms?: number }>>({});
+  const [verified, setVerified] = useState<Record<string, { ok: boolean; text: string }>>({});
+  const [refreshing, setRefreshing] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    providersService
-      .list()
-      .then((response) => {
-        if (cancelled) return;
-        setProviders(response.providers);
-        const next: Record<string, { ok: boolean; latency_ms?: number }> = {};
-        for (const provider of response.providers) {
-          next[provider.id] = { ok: provider.configured };
-        }
-        setVerification(next);
-      })
-      .catch(() => {
-        if (!cancelled) setVerification({});
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const verify = async (providerId: string) => {
-    setVerifying(providerId);
+  const verify = async (id: string) => {
+    setVerifying(id);
     try {
-      const result = await providersService.verify(providerId);
-      setVerification((state) => ({ ...state, [providerId]: { ok: true, latency_ms: result.latency_ms } }));
-    } catch {
-      setVerification((state) => ({ ...state, [providerId]: { ok: false } }));
+      const r = await api.verifyProvider(id);
+      setVerified((v) => ({ ...v, [id]: { ok: true, text: `Responded in ${formatMs(r.latency_ms)}` } }));
+    } catch (e) {
+      setVerified((v) => ({ ...v, [id]: { ok: false, text: e instanceof ApiError ? e.message : "Verification failed" } }));
     } finally {
       setVerifying(null);
     }
   };
 
-  const modelsForProvider = MODEL_CATALOG[settings.providerId] ?? [settings.models.solver];
+  const refresh = async () => {
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
+  };
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="flex items-center justify-between gap-4 pb-4">
-        <div>
-          <h1 className="text-title font-semibold tracking-tight">Settings</h1>
-          <p className="text-small text-muted">Models, retrieval and execution configuration</p>
-        </div>
-      </header>
-
+    <>
+      <Topbar
+        crumbs={["Settings"]}
+        actions={
+          <Button variant="ghost" size="sm" onClick={() => void refresh()} disabled={refreshing}>
+            <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} /> Refresh
+          </Button>
+        }
+      />
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="grid gap-6 pb-4 lg:grid-cols-2">
-          <section aria-label="Theme" className="flex flex-col gap-3">
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-sm font-semibold">Appearance</CardTitle>
-              </CardHeader>
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm">Theme</p>
-                  <p className="text-xs text-muted">Dark-first interface</p>
-                </div>
-                <Switch checked={theme === "dark"} onChange={() => toggleTheme()} aria-label="Toggle theme" />
-              </div>
-            </Card>
-          </section>
+        <div className="mx-auto max-w-[920px] px-6 py-8 lg:px-8">
+          <h1 className="text-xl font-semibold tracking-tight text-fg">Settings</h1>
+          <p className="mt-1 text-sm text-muted">Models, agent defaults and the state of the API server.</p>
 
-          <section aria-label="Execution" className="flex flex-col gap-3">
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-sm font-semibold">Execution sandbox</CardTitle>
-              </CardHeader>
-              <label className="flex flex-col gap-2 text-sm">
-                <span className="text-muted">Docker image</span>
-                <Input value={settings.dockerImage} onChange={(event) => settings.setDockerImage(event.target.value)} />
-              </label>
-            </Card>
-          </section>
-
-          <section aria-label="Retrieval" className="flex flex-col gap-3 lg:col-span-2">
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-sm font-semibold">Retrieval</CardTitle>
-              </CardHeader>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className="flex flex-col gap-2 text-sm">
-                  <span className="text-muted">Embedding model</span>
-                  <Input value={settings.embeddingModel} onChange={(event) => settings.setEmbeddingModel(event.target.value)} />
-                </label>
-                <label className="flex flex-col gap-2 text-sm">
-                  <span className="text-muted">Top-K chunks</span>
-                  <Input type="number" min={1} max={20} value={settings.ragTopK} onChange={(event) => settings.setRagTopK(Number(event.target.value))} />
-                </label>
-              </div>
-            </Card>
-          </section>
-
-          <section aria-label="Providers" className="flex flex-col gap-3 lg:col-span-2">
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-sm font-semibold">Model providers</CardTitle>
-              </CardHeader>
-              <div className="flex flex-col gap-3">
-                {providers.map((provider) => (
-                  <div key={provider.id} className="flex items-center justify-between gap-3 rounded-[6px] border border-border px-3 py-2">
-                    <div className="flex items-center gap-2">
-                      {verification[provider.id]?.ok ? (
-                        <CheckCircle2 className="h-4 w-4 text-positive" />
-                      ) : verification[provider.id] ? (
-                        <XCircle className="h-4 w-4 text-negative" />
-                      ) : (
-                        <RefreshCw className="h-4 w-4 text-muted" />
-                      )}
-                      <span className="text-sm capitalize">{provider.id}</span>
-                      <span className="text-xs text-muted">{provider.configured ? `configured · ${provider.default_model}` : "not configured"}</span>
-                    </div>
-                    <Button variant="secondary" size="sm" disabled={!provider.configured || verifying === provider.id} onClick={() => void verify(provider.id)}>
-                      {verifying === provider.id ? "Checking…" : "Verify"}
-                    </Button>
-                  </div>
+          <Section title="Defaults" description="Applied to new messages. Stored in this browser.">
+            <Row label="Model" hint="Automatic uses the first configured cloud provider, otherwise local Ollama.">
+              <ModelPicker direction="down" />
+            </Row>
+            <Row label="Default mode">
+              <div role="tablist" className="flex flex-wrap gap-4">
+                {MODES.map((m) => (
+                  <button key={m.id} type="button" role="tab" aria-selected={prefs.mode === m.id} className="tab !h-7 !text-xs" onClick={() => prefs.setMode(m.id)}>
+                    {m.label}
+                  </button>
                 ))}
               </div>
-            </Card>
+            </Row>
+            <Row label="Codebase context" hint="The Context agent retrieves relevant files from the indexed workspace.">
+              <Toggle checked={prefs.useContext} onChange={prefs.setUseContext} label="Codebase context" />
+            </Row>
+            <Row label="Reviewer agent" hint="Checks each answer and reports complexity and findings.">
+              <Toggle checked={prefs.review} onChange={prefs.setReview} label="Reviewer agent" />
+            </Row>
+          </Section>
 
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-sm font-semibold">Agent models</CardTitle>
-              </CardHeader>
-              <div className="grid gap-4 sm:grid-cols-3">
-                <label className="flex flex-col gap-2 text-sm">
-                  <span className="text-muted">Solver</span>
-                  <select className="h-[34px] rounded-[6px] border border-control bg-surface px-3 text-sm" value={settings.models.solver} onChange={(event) => settings.setModel("solver", event.target.value)}>
-                    {modelsForProvider.map((model) => (
-                      <option key={model} value={model}>
-                        {model}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="flex flex-col gap-2 text-sm">
-                  <span className="text-muted">Reviewer</span>
-                  <select className="h-[34px] rounded-[6px] border border-control bg-surface px-3 text-sm" value={settings.models.reviewer} onChange={(event) => settings.setModel("reviewer", event.target.value)}>
-                    {modelsForProvider.map((model) => (
-                      <option key={model} value={model}>
-                        {model}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="flex flex-col gap-2 text-sm">
-                  <span className="text-muted">Context</span>
-                  <select className="h-[34px] rounded-[6px] border border-control bg-surface px-3 text-sm" value={settings.models.context} onChange={(event) => settings.setModel("context", event.target.value)}>
-                    {modelsForProvider.map((model) => (
-                      <option key={model} value={model}>
-                        {model}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </Card>
-          </section>
+          <Section
+            title="Model providers"
+            description={
+              <>
+                Keys are read by the API server from the environment or <span className="num">backend/.env</span>, never sent to the browser.
+              </>
+            }
+          >
+            {(providers?.providers ?? []).map((p) => {
+              const v = verified[p.id];
+              const effective = providers?.effective_provider === p.id;
+              return (
+                <div key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5">
+                  <div className="min-w-[180px] flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm text-fg">{PROVIDER_LABELS[p.id] ?? p.id}</span>
+                      {effective ? <Badge tone="accent">In use</Badge> : null}
+                    </div>
+                    <p className="num mt-0.5 text-2xs text-muted">
+                      {p.configured ? shortModel(p.default_model) : `Set ${ENV_KEYS[p.id] ?? "an API key"} to enable`}
+                    </p>
+                    {v ? <p className={cn("mt-1 text-2xs", v.ok ? "text-positive-ink" : "text-negative")}>{v.text}</p> : null}
+                  </div>
+                  <Badge tone={p.configured ? "positive" : "neutral"} dot>
+                    {p.configured ? (p.local ? "Local" : "Configured") : "Not configured"}
+                  </Badge>
+                  <Button variant="secondary" size="sm" disabled={!p.configured || verifying === p.id} onClick={() => void verify(p.id)} className="w-[74px]">
+                    {verifying === p.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Verify"}
+                  </Button>
+                </div>
+              );
+            })}
+            {!providers ? <p className="px-4 py-4 text-sm text-muted">{online === false ? "The API server is not reachable." : "Loading…"}</p> : null}
+          </Section>
+
+          <Section
+            title="Local models"
+            description={
+              <>
+                Served by Ollama at <span className="num">{ollama?.base_url ?? "localhost:11434"}</span>.
+              </>
+            }
+          >
+            {ollama?.reachable ? (
+              ollama.models.length ? (
+                ollama.models.map((m) => (
+                  <div key={m.name} className="flex items-center gap-3 px-4 py-3">
+                    <Cpu className="h-4 w-4 text-muted" />
+                    <span className="num min-w-0 flex-1 truncate text-xs text-fg-2" title={m.name}>
+                      {shortModel(m.name)}
+                    </span>
+                    {m.parameter_size ? <span className="num text-2xs text-muted">{m.parameter_size}</span> : null}
+                    {m.family ? <span className="num hidden text-2xs text-muted sm:inline">{m.family}</span> : null}
+                    {m.size ? <span className="num w-16 text-right text-2xs text-muted">{formatBytes(m.size)}</span> : null}
+                  </div>
+                ))
+              ) : (
+                <p className="px-4 py-3.5 text-sm text-muted">
+                  Ollama is running but has no models. Pull one with <span className="num text-fg-2">ollama pull qwen2.5-coder:7b</span>.
+                </p>
+              )
+            ) : (
+              <p className="px-4 py-3.5 text-sm text-muted">
+                Ollama is not reachable{ollama?.error ? ` (${ollama.error})` : ""}. Install it from ollama.com and run <span className="num text-fg-2">ollama serve</span>.
+              </p>
+            )}
+          </Section>
+
+          <Section title="System" description="Live status reported by the API server.">
+            <Row label="API server">
+              <Badge tone={online ? (health?.status === "ok" ? "positive" : "warning") : "negative"} dot>
+                {online ? (health ? `${health.status} · v${health.version}` : "online") : "offline"}
+              </Badge>
+            </Row>
+            {health ? (
+              <Row label="Environment">
+                <span className="num text-xs text-fg-2">
+                  {health.environment} · up {formatMs(health.uptime_seconds * 1000)}
+                </span>
+              </Row>
+            ) : null}
+            <Row label="Code runner" hint={execution?.enabled ? `Languages: ${execution.languages.join(", ")}` : "Set CODEPILOT_EXECUTION__ENABLED=true to enable."}>
+              <Badge tone={execution?.enabled ? "positive" : "neutral"} dot>
+                {execution?.enabled ? `Enabled · ${execution.timeout_seconds}s limit` : "Disabled"}
+              </Badge>
+            </Row>
+            {health?.components.map((c) => (
+              <Row key={c.name} label={c.name} hint={c.detail ?? undefined}>
+                <span className="flex items-center gap-2">
+                  {c.latency_ms != null ? <span className="num text-2xs text-muted">{formatMs(c.latency_ms)}</span> : null}
+                  <Badge tone={c.status === "up" ? "positive" : c.required ? "negative" : "neutral"} dot>
+                    {c.status === "up" ? "up" : c.required ? "down" : "not running · optional"}
+                  </Badge>
+                </span>
+              </Row>
+            ))}
+          </Section>
         </div>
       </div>
+    </>
+  );
+}
+
+function Section({ title, description, children }: { title: string; description?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className="mt-8 grid gap-4 md:grid-cols-[220px_1fr]">
+      <div>
+        <h2 className="text-sm font-semibold text-fg">{title}</h2>
+        {description ? <p className="mt-1 text-xs leading-relaxed text-muted">{description}</p> : null}
+      </div>
+      <div className="divide-y divide-line-soft rounded-lg border border-line-soft bg-surface">{children}</div>
+    </section>
+  );
+}
+
+function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5">
+      <div className="min-w-[160px] flex-1">
+        <p className="text-sm text-fg">{label}</p>
+        {hint ? <p className="mt-0.5 text-2xs text-muted">{hint}</p> : null}
+      </div>
+      {children}
     </div>
   );
 }

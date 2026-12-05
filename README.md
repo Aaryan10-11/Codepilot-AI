@@ -1,234 +1,138 @@
 # CodePilot AI
 
-<p align="center">
-  <img src="https://img.shields.io/badge/status-Milestone%201%20Complete-brightgreen" alt="Status: Milestone 1 Complete" />
-  <img src="https://img.shields.io/badge/backend-FastAPI-blue" alt="Backend: FastAPI" />
-  <img src="https://img.shields.io/badge/frontend-React%2019-purple" alt="Frontend: React 19" />
-</p>
+A multi-agent coding assistant. Every question runs through three agents: a **Context** agent retrieves the relevant code from your workspace, a **Solver** streams the answer, and a **Reviewer** checks it for correctness and complexity. It runs fully offline on a local model through [Ollama](https://ollama.com), or on OpenAI, Anthropic, Gemini or DeepSeek when a key is configured.
 
-<p align="center">
-  <strong>An AI-powered coding assistant</strong> for DSA solving, debugging, code generation, and codebase understanding.
-</p>
+![CodePilot AI](docs/frontend-screenshot.png)
 
----
+## What it does
 
+<<<<<<< HEAD
 ## 🚀 UI Snapshot 
+=======
+| Area | What you get |
+| --- | --- |
+| **Chat** | Streaming answers over Server-Sent Events, with six modes (Code, Debug, Explain, Review, Refactor, DSA). Answers are split into tabs (Solution, Explanation, Complexity, Trade-offs). Code blocks have Copy and Run. A *Key points* card shows the Reviewer's verdict, approach, and time and space complexity. |
+| **Agent pipeline** | A live trace of each agent's status and timing, the files the Context agent grounded the answer in, and the latest run output. |
+| **Agent Studio** | Run counts, tokens, average latency per agent, reviewer approval rate and a table of recent runs. |
+| **Codebase** | A file tree of the indexed workspace, a syntax-highlighted viewer with deep links to line ranges, a BM25 search over the same index the Context agent uses, and an *Ask about this file* action. |
+| **Problems** | Curated DSA problems, each with a Monaco editor, a self-checking starter and Run. *Hint*, *Review my code* and *Optimal solution* hand off to the DSA agents. |
+| **Playground** | Python and JavaScript scratchpad with stdin, run in an isolated subprocess with a time limit. |
+| **History** | Search, rename and delete saved conversations. |
+| **Command palette** | `Ctrl K` jumps to chats, pages and workspace files; `Ctrl Shift O` starts a new chat. |
+>>>>>>> f3e65ea (New UI and fixed backend)
 
-![CodePilot AI Frontend](docs/frontend-screenshot.png)
-
-> Note: Replace `frontend/screenshot.png` with an actual screenshot of your running application.
-
----
-
-## 📖 Features
-
-### ✨ AI Chat Workspace
-- Interactive chat interface with streaming responses
-- Three-agent architecture (Context → Solver → Reviewer)
-- Real-time code generation and explanation
-
-### 🤖 Agent Studio
-- Manage and configure AI agents
-- Select models per agent role
-- View execution history
-- Agent status monitoring
-
-### 📂 Codebase Explorer
-- File system navigation
-- RAG-enabled context retrieval
-- Code preview with syntax highlighting
-- Vector database integration
-
-### 📚 DSA Practice
-- Solve algorithm problems
-- Language selection (Python, JavaScript, Java, C++)
-- Embedded code execution sandbox
-- Solution analysis and explanation
-
-### ⚙️ Settings & Configuration
-- Model selection per agent role
-- Provider configuration (OpenAI, Anthropic, Gemini, DeepSeek)
-- RAG parameters tuning
-- Appearance customization
-
----
-
-## 🏗️ Architecture
+## Architecture
 
 ```
-                    ┌──────────────────────────────┐
-        VS Code ──▶│  FastAPI /v1  (REST/WS)     │
-                    └──────────────┬──────────────┘
-                                   │
-                           ┌───────▼────────┐
-                           │  Orchestrator  │ Budgets ── Fix Loop
-                           └───┬────┬┬┬─────┘
-                      ┌─────────┘    │      └───────────┐
-                      ▼              ▼                 ▼
-               ┌──────────┐   ┌──────────┐     ┌──────────┐
-               │ Context  │   │  Solver  │     │ Reviewer │
-               │ Reader   │   │ Writer   │     │ Verifier │
-               └────┬─────┘   └────┬─────┘     └────┬─────┘
-                    │              │                │
-                    ▼              ▼                ▼
-         ┌───────────────────────────────────────────────┐
-         │        Tool Registry (Sandboxed)             │
-         │  files, search, git, terminal, sandbox    │
-         └───────────────────────────────────────────────┘
-                    │
-    ┌───────────────┼──────────────┬─────────────┐
-    ▼               ▼              ▼             ▼
-  PostgreSQL      Qdrant       LLM Providers   Docker
-   (State)      (Embeddings)   (Adapters)    (Execution)
+React 19 + Vite ──(REST + SSE, proxied /v1)──▶ FastAPI
+                                                  │
+                         ┌────────────────────────┼──────────────────────┐
+                         ▼                        ▼                      ▼
+                  AgentPipeline             WorkspaceIndex           CodeRunner
+          Context ─▶ Solver ─▶ Reviewer   BM25 over 40-line       subprocess, timeout,
+                         │                 windows, relevance       output cap
+                         ▼                 gate
+                  ProviderRegistry ── retries / timeouts
+          Ollama · OpenAI · Anthropic · Gemini · DeepSeek
+                         │
+                  SessionStore (JSON, write-through)
 ```
 
-**Key Design Principles:**
-1. **Context is retrieved, not dumped** - Only relevant code reaches the model
-2. **Writing and reviewing are separate** - Agents have distinct capabilities
-3. **Everything is replaceable** - Protocol-based architecture
+- **Context is retrieved, not dumped.** Chunks must clear both a coverage threshold and a raw-score floor. Unrelated questions get no project code, and the trace says why.
+- **Writing and reviewing are separate.** The Reviewer returns a JSON verdict on its own low-temperature call. If the review fails, the answer is still kept.
+- **Layered and checked.** `import-linter` contracts keep the API layer away from provider adapters, mypy runs in strict mode, and ruff enforces style.
 
----
-
-## 🚀 Quick Start
-
-### Prerequisites
+## Quick start
 
 | Tool | Version |
-|------|---------|
-| Python | 3.12 (managed by uv) |
-| [uv](https://docs.astral.sh/uv/) | 0.11+ |
-| Docker + Compose | v2+ |
+| --- | --- |
+| Python | 3.12 (managed by [uv](https://docs.astral.sh/uv/)) |
 | Node.js | 20+ |
-
-### 1. Configure API Keys
-
-```bash
-cp .env.example .env
-```
-
-Edit `.env` and add your LLM provider API keys:
-```env
-OPENAI_API_KEY=sk-...
-ANTHROPIC_API_KEY=sk-...
-GEMINI_API_KEY=...
-DEEPSEEK_API_KEY=...
-```
-
-### 2. Start Backend Services
+| Ollama | any recent version, for the local model |
 
 ```bash
-docker compose --env-file .env -f docker/compose.yaml up -d postgres qdrant
-```
+# 1. A local model (or set a cloud key instead, see Configuration)
+ollama pull qwen2.5:7b
 
-### 3. Start the Backend API
-
-```bash
+# 2. API on :8000
 cd backend
 uv sync --all-groups
 uv run uvicorn codepilot.app:create_app --factory --reload
-```
 
-The API is now at `http://127.0.0.1:8000` with docs at `/docs`.
-
-### 4. Start the Web Frontend
-
-```bash
+# 3. Web app on :5173 (proxies /v1 to the API)
 cd frontend
 npm install
 npm run dev
 ```
 
-Visit <http://localhost:5173> to see the application.
+Open <http://localhost:5173>. API docs are at <http://127.0.0.1:8000/docs>.
 
-### 5. Verify Everything Works
+PostgreSQL and Qdrant from `docker/compose.yaml` are optional. Health reports them as `degraded` when they are absent, because sessions are stored on disk and retrieval uses the in-process index.
 
-```bash
-# Health check
-curl http://127.0.0.1:8000/v1/health
+## Configuration
 
-# List providers
-curl http://127.0.0.1:8000/v1/providers
-```
+Settings come from environment variables or `backend/.env`. Nested keys use `__`.
 
----
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY` | unset | Enable a cloud provider. The first configured one is used automatically. |
+| `CODEPILOT_LLM__OLLAMA__BASE_URL` | `http://localhost:11434/v1` | Ollama endpoint |
+| `CODEPILOT_LLM__OLLAMA__DEFAULT_MODEL` | `qwen2.5:7b` | Local default model |
+| `CODEPILOT_WORKSPACE__ROOT` | repository root | Folder the Context agent indexes |
+| `CODEPILOT_EXECUTION__ENABLED` | on outside production | Code runner on/off |
+| `CODEPILOT_EXECUTION__TIMEOUT_SECONDS` | `10` | Per-run time limit |
+| `CODEPILOT_STORAGE__DATA_DIR` | `.data` | Where sessions are saved |
 
-## 🐳 Alternative: Full Stack with Docker
+> The code runner executes code on the API host in a subprocess with a timeout. It is not a security sandbox, so it is disabled in production unless you enable it explicitly.
 
-```bash
-cp .env.example .env
-docker compose --env-file .env -f docker/compose.yaml up --build
-```
-
----
-
-## 🧪 Quality Gates
-
-```bash
-# Backend tests and checks
-cd backend
-uv run pytest --cov=codepilot --cov-report=term-missing
-uv run ruff check . && uv run ruff format --check .
-uv run mypy
-
-# Frontend checks
-cd frontend
-npm run typecheck   # tsc --noEmit (strict)
-npm run build       # production build
-```
-
----
-
-## 🔧 Configuration
-
-Environment variables control all settings:
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `CODEPILOT_ENVIRONMENT` | `development` | `development` \| `test` \| `production` |
-| `CODEPILOT_SERVER__PORT` | `8000` | Backend port |
-| `CODEPILOT_DATABASE__URL` | local Postgres | Database connection |
-| `CODEPILOT_VECTOR_DB__URL` | `http://localhost:6333` | Qdrant vector store |
-
----
-
-## 📚 API Endpoints
+## API
 
 | Endpoint | Method | Purpose |
-|----------|--------|---------|
-| `/v1/health/live` | GET | Process liveness |
-| `/v1/health/ready` | GET | Dependency readiness |
-| `/v1/health` | GET | Full health snapshot |
-| `/v1/providers` | GET | List LLM providers |
-| `/v1/sessions` | POST | Create chat session |
-| `/v1/sessions/{id}` | GET | Get session messages |
-| `/v1/sessions/{id}/messages` | POST | Send message |
+| --- | --- | --- |
+| `/v1/health`, `/v1/health/live`, `/v1/health/ready` | GET | Health snapshot, liveness, readiness |
+| `/v1/providers` | GET | Providers, configuration state, the provider in use |
+| `/v1/providers/{id}/verify` | POST | Round-trip a provider |
+| `/v1/providers/ollama/models` | GET | Installed local models |
+| `/v1/sessions` | GET / POST | List or create conversations |
+| `/v1/sessions/{id}` | GET / PATCH / DELETE | Read, rename, delete |
+| `/v1/sessions/{id}/runs` | POST | Run the agent pipeline, streamed as SSE events |
+| `/v1/workspace`, `/v1/workspace/files`, `/v1/workspace/file` | GET | Index stats, file list, file content |
+| `/v1/workspace/reindex` | POST | Rebuild the index |
+| `/v1/context/retrieve` | GET | BM25 retrieval over the workspace |
+| `/v1/execution`, `/v1/execution/run` | GET / POST | Runner status, run Python or JavaScript |
+| `/v1/agents/stats` | GET | Per-agent metrics and recent runs |
 
----
+## Quality gates
 
-## 🗺️ Roadmap
+```bash
+cd backend
+uv run pytest
+uv run ruff check . && uv run ruff format --check .
+uv run mypy
+uv run lint-imports
 
-| Milestone | Features | Status |
-|-----------|----------|--------|
-| **M0** | Foundation, config, health, Docker | ✅ Done |
-| **M1** | LLM abstraction, providers, retries | ✅ Done |
-| **M2** | Tool layer, sandboxed execution | ⏳ Next |
-| **M3** | Docker execution sandbox | Planned |
-| **M4** | Tree-sitter parsing, RAG indexing | Planned |
-| **M5** | Hybrid retrieval, context packing | Planned |
-| **M6** | Full agent orchestration | Planned |
-| **M7** | PostgreSQL persistence | Planned |
-| **M8** | WebSocket chat, authentication | Planned |
+cd frontend
+npm run typecheck
+npm run build
+```
 
----
+## Roadmap
 
-## 🤝 Contributing
+| Milestone | Scope | Status |
+| --- | --- | --- |
+| M0 | Foundation, config, health, Docker | Done |
+| M1 | LLM abstraction, providers, retries | Done |
+| M2 | Agent pipeline, retrieval, sessions, code runner, web app | Done |
+| M3 | Container sandbox for execution | Planned |
+| M4 | Tree-sitter chunking and hybrid (BM25 + vector) retrieval | Planned |
+| M5 | PostgreSQL persistence, authentication | Planned |
 
-Contributions welcome! Please ensure:
-- TypeScript strict mode passes (`npm run typecheck`)
-- Backend type checking passes (`uv run mypy`)
-- Code is formatted (`uv run ruff format`)
-- Linting passes (`uv run ruff check`)
+## License
 
+<<<<<<< HEAD
 ---
 
 Made with ❤️ by Aaryan Nagrale :).
+=======
+License to be selected before the first public release.
+>>>>>>> f3e65ea (New UI and fixed backend)

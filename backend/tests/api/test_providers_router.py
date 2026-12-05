@@ -74,8 +74,11 @@ async def test_lists_all_providers_with_configuration_state(
         "anthropic",
         "google",
         "deepseek",
+        "ollama",
     ]
-    assert all(provider["configured"] is False for provider in payload["providers"])
+    cloud = [p for p in payload["providers"] if not p["local"]]
+    assert all(provider["configured"] is False for provider in cloud)
+    assert payload["effective_provider"] == "ollama"
 
 
 async def test_lists_configured_providers_from_keys(
@@ -99,6 +102,7 @@ async def test_lists_configured_providers_from_keys(
         "anthropic": False,
         "google": True,
         "deepseek": False,
+        "ollama": True,
     }
 
 

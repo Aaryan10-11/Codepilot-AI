@@ -7,6 +7,7 @@ receives small, validated objects instead of reading ``os.environ`` directly.
 from __future__ import annotations
 
 from enum import StrEnum
+from pathlib import Path
 from typing import Literal
 
 from pydantic import (
@@ -96,6 +97,7 @@ _CANONICAL_DEFAULT_MODELS: dict[ProviderId, str] = {
     ProviderId.ANTHROPIC: "claude-sonnet-4-5",
     ProviderId.GOOGLE: "gemini-2.5-flash",
     ProviderId.DEEPSEEK: "deepseek-chat",
+    ProviderId.OLLAMA: "qwen2.5:7b",
 }
 
 
@@ -138,9 +140,12 @@ class LLMSettings(BaseModel):
     anthropic: ProviderSettings = Field(default_factory=ProviderSettings)
     google: ProviderSettings = Field(default_factory=ProviderSettings)
     deepseek: ProviderSettings = Field(default_factory=ProviderSettings)
+    ollama: ProviderSettings = Field(
+        default_factory=lambda: ProviderSettings(base_url="http://localhost:11434/v1"),
+    )
     retry: RetrySettings = Field(default_factory=RetrySettings)
 
-    @field_validator("openai", "anthropic", "google", "deepseek", mode="before")
+    @field_validator("openai", "anthropic", "google", "deepseek", "ollama", mode="before")
     @classmethod
     def _revalidate_provider_block(cls, value: object) -> object:
         """Re-validate provided provider blocks; model_copy bypasses field checks."""
@@ -174,7 +179,44 @@ class LLMSettings(BaseModel):
             ProviderId.ANTHROPIC: self.anthropic,
             ProviderId.GOOGLE: self.google,
             ProviderId.DEEPSEEK: self.deepseek,
+            ProviderId.OLLAMA: self.ollama,
         }[provider_id]
+
+
+class WorkspaceSettings(BaseModel):
+    """The local repository CodePilot indexes for retrieval and browsing.
+
+    ``root`` defaults to the repository that contains this backend, so a fresh
+    checkout can immediately answer questions about itself.
+    """
+
+    root: Path | None = None
+    max_file_bytes: int = Field(default=200_000, gt=0)
+    max_files: int = Field(default=5_000, gt=0)
+
+    def resolved_root(self) -> Path:
+        """Return the absolute workspace root."""
+        if self.root is not None:
+            return self.root.expanduser().resolve()
+        return Path(__file__).resolve().parents[4]
+
+
+class ExecutionSettings(BaseModel):
+    """Local code-runner configuration.
+
+    The runner executes code on the host, so it is disabled in production by
+    default; enable it there only behind a real sandbox.
+    """
+
+    enabled: bool | None = None
+    timeout_seconds: float = Field(default=10.0, gt=0, le=120)
+    max_output_bytes: int = Field(default=64_000, gt=0)
+
+
+class StorageSettings(BaseModel):
+    """Where lightweight local state (chat sessions) is persisted."""
+
+    data_dir: Path = Path(".data")
 
 
 class Settings(BaseSettings):
@@ -204,6 +246,16 @@ class Settings(BaseSettings):
     vector_db: QdrantSettings = Field(default_factory=QdrantSettings)
     llm: LLMSettings = Field(default_factory=LLMSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
+    workspace: WorkspaceSettings = Field(default_factory=WorkspaceSettings)
+    execution: ExecutionSettings = Field(default_factory=ExecutionSettings)
+    storage: StorageSettings = Field(default_factory=StorageSettings)
+
+    @property
+    def execution_enabled(self) -> bool:
+        """Whether the local code runner may execute code."""
+        if self.execution.enabled is not None:
+            return self.execution.enabled
+        return self.environment is not Environment.PRODUCTION
 
     @model_validator(mode="after")
     def _validate_production_safety(self) -> Settings:

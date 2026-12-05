@@ -20,6 +20,7 @@ class ProviderId(StrEnum):
     ANTHROPIC = "anthropic"
     GOOGLE = "google"
     DEEPSEEK = "deepseek"
+    OLLAMA = "ollama"
 
 
 class MessageRole(StrEnum):

@@ -15,6 +15,7 @@ class ProviderSummary(BaseModel):
     id: str
     configured: bool
     default_model: str
+    local: bool = False
 
 
 class ProviderListResponse(BaseModel):
@@ -23,6 +24,7 @@ class ProviderListResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     default_provider: str
+    effective_provider: str | None = None
     providers: list[ProviderSummary] = Field(min_length=1)
 
 

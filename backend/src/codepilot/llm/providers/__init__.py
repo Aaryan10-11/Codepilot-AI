@@ -13,7 +13,7 @@ from codepilot.llm.providers.anthropic_adapter import AnthropicProvider
 from codepilot.llm.providers.deepseek_adapter import DeepSeekProvider
 from codepilot.llm.providers.gemini_adapter import GeminiProvider
 from codepilot.llm.providers.openai_adapter import OpenAICompatibleProvider
-from codepilot.models.llm import ProviderId
+from codepilot.models.llm import ProviderCapabilities, ProviderId
 
 __all__ = ["build_provider"]
 
@@ -69,4 +69,15 @@ def build_provider(provider_id: ProviderId, settings: LLMSettings) -> LLMProvide
                 default_model=model,
                 base_url=section.base_url,
                 timeout_seconds=section.timeout_seconds,
+            )
+        case ProviderId.OLLAMA:
+            if api_key is None:  # pragma: no cover - keyless provider
+                return None
+            return OpenAICompatibleProvider(
+                provider_id=provider_id,
+                api_key=api_key,
+                default_model=model,
+                base_url=section.base_url or "http://localhost:11434/v1",
+                timeout_seconds=section.timeout_seconds,
+                capabilities=ProviderCapabilities(tool_calling=False, json_mode=False),
             )

@@ -19,8 +19,8 @@ class PostgresProbe:
 
     @property
     def required(self) -> bool:
-        """The service cannot serve requests without PostgreSQL."""
-        return True
+        """Optional: sessions are stored on disk until the Postgres store lands."""
+        return False
 
     async def check(self) -> None:
         """Delegate connectivity verification to the database client."""
@@ -41,8 +41,8 @@ class QdrantProbe:
 
     @property
     def required(self) -> bool:
-        """Retrieval is unavailable without the vector store."""
-        return True
+        """Optional: retrieval uses the in-process BM25 index when Qdrant is absent."""
+        return False
 
     async def check(self) -> None:
         """Delegate connectivity verification to the vector-store client."""
