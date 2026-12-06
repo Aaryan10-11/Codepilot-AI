@@ -100,6 +100,58 @@ _MODE_BRIEFS: dict[str, str] = {
     ),
 }
 
+# Answers for the browser extension are pasted straight into LeetCode's editor,
+# so they must use the judge's exact signature and must not print or read input.
+_LEETCODE_BRIEFS: dict[str, str] = {
+    "dsa": (
+        "The user is solving this problem on LeetCode. Use these sections:\n"
+        "## Solution — ONE fenced code block in the language the user asked for, containing "
+        "only what LeetCode's editor expects: the given class and method signature exactly as "
+        "in the starter code, plus any helper classes. No main function, no demo, no input "
+        "reading, no printing, no example tests.\n"
+        "## Explanation — the key insight, then the algorithm step by step, and a brief dry run "
+        "on the first example.\n"
+        "## Complexity — time and space with a one-line justification each.\n"
+        "## Trade-offs — brute force vs optimal, and edge cases the judge is likely to test."
+    ),
+    "explain": (
+        "The user is solving this problem on LeetCode and wants hints, NOT the solution. "
+        "Never write the full solution or a complete code block. Use these sections:\n"
+        "## Hint 1 — a nudge toward the right way of looking at the problem.\n"
+        "## Hint 2 — the data structure or technique that unlocks it, and why.\n"
+        "## Hint 3 — the core idea of the algorithm in plain words, at most a few lines of "
+        "pseudocode.\n"
+        "## Target complexity — the time and space an optimal solution reaches."
+    ),
+    "review": (
+        "The user is solving this problem on LeetCode and wants their own code reviewed. "
+        "Use these sections:\n"
+        "## Verdict — would it pass the judge (correctness, and time limit given the "
+        "constraints)? Be specific.\n"
+        "## Issues — bugs, failing edge cases with a concrete input, and complexity problems, "
+        "ordered by severity.\n"
+        "## Fixed version — the corrected code in ONE fenced block, keeping the user's approach "
+        "and LeetCode's exact signature; no main function, no printing.\n"
+        "## Complexity — time and space of the fixed version."
+    ),
+    "debug": (
+        "The user's LeetCode submission fails. Use these sections:\n"
+        "## Diagnosis — the root cause, pointing at the exact line or condition, with an input "
+        "that breaks it.\n"
+        "## Fix — the corrected code in ONE fenced block with LeetCode's exact signature; no "
+        "main function, no printing.\n"
+        "## Explanation — why it failed and why the fix works."
+    ),
+}
+
+
+def solver_brief(mode: str, target: str | None = None) -> str:
+    """Section brief for the Solver; LeetCode requests get judge-ready variants."""
+    if target == "leetcode" and mode in _LEETCODE_BRIEFS:
+        return _LEETCODE_BRIEFS[mode]
+    return _MODE_BRIEFS.get(mode, _MODE_BRIEFS["code"])
+
+
 _SOLVER_SYSTEM = (
     "You are the Solver agent of CodePilot AI, a coding assistant for software engineers. "
     "Be precise and direct; no filler, no apologies. Prefer clear names and small functions. "
@@ -156,6 +208,7 @@ class RunRequest:
     history: list[StoredMessage]
     review: bool = True
     use_context: bool = True
+    target: str | None = None
 
 
 @dataclass
@@ -236,7 +289,7 @@ class AgentPipeline:
     async def _context_agent(self, request: RunRequest, state: RunState) -> AsyncIterator[Event]:
         t0 = time.perf_counter()
         yield self._trace(state, "context", "running", "Searching the workspace index")
-        if not request.use_context:
+        if not request.use_context or request.target == "leetcode":
             yield self._trace(state, "context", "skipped", "Workspace context turned off", t0)
             return
         await self._index.ensure_built()
@@ -280,7 +333,7 @@ class AgentPipeline:
     ) -> AsyncIterator[Event]:
         t0 = time.perf_counter()
         yield self._trace(state, "solver", "running", f"Generating with {model}")
-        brief = _MODE_BRIEFS.get(request.mode, _MODE_BRIEFS["code"])
+        brief = solver_brief(request.mode, request.target)
         messages = [
             Message(
                 role=MessageRole.SYSTEM,

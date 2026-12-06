@@ -6,9 +6,6 @@ A multi-agent coding assistant. Every question runs through three agents: a **Co
 
 ## What it does
 
-<<<<<<< HEAD
-## 🚀 UI Snapshot 
-=======
 | Area | What you get |
 | --- | --- |
 | **Chat** | Streaming answers over Server-Sent Events, with six modes (Code, Debug, Explain, Review, Refactor, DSA). Answers are split into tabs (Solution, Explanation, Complexity, Trade-offs). Code blocks have Copy and Run. A *Key points* card shows the Reviewer's verdict, approach, and time and space complexity. |
@@ -19,7 +16,7 @@ A multi-agent coding assistant. Every question runs through three agents: a **Co
 | **Playground** | Python and JavaScript scratchpad with stdin, run in an isolated subprocess with a time limit. |
 | **History** | Search, rename and delete saved conversations. |
 | **Command palette** | `Ctrl K` jumps to chats, pages and workspace files; `Ctrl Shift O` starts a new chat. |
->>>>>>> f3e65ea (New UI and fixed backend)
+| **LeetCode extension** | A Chrome / Brave side panel that reads the open problem, your language and your code, then gives hints, reviews or a judge-ready solution it can insert into LeetCode's editor. See [`extension/`](extension/README.md). |
 
 ## Architecture
 
@@ -129,10 +126,8 @@ npm run build
 
 ## License
 
-<<<<<<< HEAD
+License to be selected before the first public release.
+
 ---
 
 Made with ❤️ by Aaryan Nagrale :).
-=======
-License to be selected before the first public release.
->>>>>>> f3e65ea (New UI and fixed backend)

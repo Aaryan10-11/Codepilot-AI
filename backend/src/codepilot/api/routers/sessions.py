@@ -13,7 +13,7 @@ import json
 import time
 import uuid
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, Literal
 
 import structlog
 from fastapi import APIRouter, Response
@@ -52,6 +52,10 @@ class RunRequestBody(BaseModel):
     model: str | None = Field(default=None, max_length=200)
     review: bool = True
     use_context: bool = True
+    target: Literal["leetcode"] | None = Field(
+        default=None,
+        description="Where the answer will be used; 'leetcode' asks for judge-ready code.",
+    )
 
 
 @router.get("/sessions", summary="List chat sessions")
@@ -134,6 +138,7 @@ async def run_turn(
         history=history,
         review=body.review,
         use_context=body.use_context,
+        target=body.target,
     )
 
     async def events() -> AsyncIterator[str]:
